@@ -3,7 +3,10 @@
 # (same shape: checkout -> fetch pinned kernel -> cache clang -> tools/build.sh
 #  -> modcrc.py ABI report -> upload-artifact), but for RMX3231's REAL base:
 #
-#   realme-official 4.14.193 source (C21Y AndroidR tree, sprd_sharkl3 family)
+#   realme-official 4.14.193 source for RMX3231 itself (realme C11-2021 /
+#   Narzo 50i AndroidR tree @ 654351b0; sprd_sharkl3 family). Supersedes the
+#   earlier C21Y tree, which lacked Himax HX83112/Jadard sources and built
+#   kernels whose CRCs rejected all dumped vendor modules (see CI-STATUS).
 #   NOT Aether 5.4 (Yazz246/Aether_Kernel-A665L) — that tree is 5.4.286 for
 #   ITEL A665L; RMX3231 stock is 4.14.193/Android 11/VNDK30. A 5.4 Image on
 #   RMX vendor (4.14 .ko set, 5.4-vs-4.14 DT bindings) is expected to fail
@@ -40,9 +43,13 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # realme C21Y AndroidR kernel source, 4.14.193 (VERSION=4 PATCHLEVEL=14 SUBLEVEL=193)
-  KERNEL_REPO: https://github.com/realme-kernel-opensource/realme_C21Y-AndroidR-kernel-source
-  KERNEL_SHA: 3e85eafa35a4915079900d50834fb184a05c65db
+  # EXACT RMX3231 source: realme C11-2021 / Narzo 50i AndroidR, 4.14.193.
+  # (Switched from C21Y tree 3e85eafa in ABI-fix iteration 8: C21Y lacked
+  #  Himax HX83112/Jadard sources and its build rejected all 4 dumped vendor
+  #  modules on CRCs despite .config matching running.config exactly.
+  #  See CI-STATUS.md "ABI fix".)
+  KERNEL_REPO: https://github.com/realme-kernel-opensource/realme_C11-2021_Narzo-50i-AndroidR-kernel-source
+  KERNEL_SHA: 654351b0286746330f4a9ca958b2685e6485ec8d
   DEFCONFIG_SEED: sprd_sharkl3_defconfig
 
 jobs:

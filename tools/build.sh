@@ -87,29 +87,15 @@ rm -f "$kernel/.scmversion"
 printf '+-ab585\n' > "$kernel/localversion"
 echo "wrote srctree/localversion '+-ab585', removed kernel/.git (target release 4.14.193+-ab585)"
 
-# mmzone zone_stat_item variant (ABI-fix iterations 9-10): __put_task_struct
-# is the sole remaining CRC mismatch (stock 0xcf70b17d). Its CRC demonstrably
-# depends on this enum (inserting IONCACHE moved it 0x37f3ccf7 -> 0x8affcd3d,
-# run 49403635323). Upload-tree variants: C21Y/C31 = ION between CMA and
-# HIGHATOMIC; C11-2021/C30 = no ION, HIGHATOMIC present; C21 (SC9863A
-# AndroidR) = ION under OPLUS_FEATURE_HEALTHINFO and NO HIGHATOMIC enumerator.
-# Iteration 10 tested C21-style (ION present, HIGH removed, count N):
-# CRC came back identical to native (0x37f3ccf7) — genksyms hashes anonymous
-# enum VALUES, not names. Iteration 11 tests count N-1 (neither enumerator):
-# a stock snapshot predating both the HIGHATOMIC backport and the sprd
-# IONCACHE patch. To keep C11 page_alloc.c compiling (it uses
-# NR_FREE_HIGHATOMIC_PAGES in 5 places), alias it to NR_FREE_PAGES after the
-# enum. Idempotent.
-if grep -q '^\s*NR_IONCACHE_PAGES,' "$kernel/include/linux/mmzone.h"; then
-  sed -i '/^\s*NR_IONCACHE_PAGES,/d' "$kernel/include/linux/mmzone.h"
-  echo "patched mmzone.h: removed NR_IONCACHE_PAGES enumerator (count N-1 test)"
-fi
-if grep -q '^\s*NR_FREE_HIGHATOMIC_PAGES,' "$kernel/include/linux/mmzone.h"; then
-  sed -i '/^\s*NR_FREE_HIGHATOMIC_PAGES,/d' "$kernel/include/linux/mmzone.h"
-  sed -i 's/^\(.*NR_VM_ZONE_STAT_ITEMS };\)$/\1\n#define NR_FREE_HIGHATOMIC_PAGES NR_FREE_PAGES/' "$kernel/include/linux/mmzone.h"
-  echo "patched mmzone.h: removed NR_FREE_HIGHATOMIC_PAGES enumerator, added compatibility #define"
-fi
-grep -n 'NR_IONCACHE_PAGES\|NR_FREE_HIGHATOMIC_PAGES\|NR_VM_ZONE_STAT_ITEMS' "$kernel/include/linux/mmzone.h" | head -8
+# NOTE (ABI-fix iterations 9-11, reverted): __put_task_struct is the sole
+# remaining CRC mismatch (stock 0xcf70b17d). Its CRC depends on the
+# zone_stat_item enum counts tested on this tree (N-1 -> 0x08f117d9,
+# N -> 0x37f3ccf7, N+1 -> 0x8affcd3d; genksyms hashes anonymous enum values,
+# not names) — none matches stock, whose internal build tree (git ab585)
+# evidently differs from both public uploads in a task_struct-reachable
+# type. mmzone.h is therefore left NATIVE here (least deviation from the
+# official C11-2021 source); see CI-STATUS.md "ABI fix" for the full trail.
+# The residual reject is one tracing module (trace_runqlat_bytedancy).
 
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
@@ -149,7 +135,7 @@ fi
     echo "- SM5109 fixup not needed on this tree (no REGULATOR_SM5109 symbol and/or panel does not reference sm5109_set_voltage)"
   fi
   echo "- kernel release via srctree/localversion '+-ab585' + no .git (exact stock vermagic release 4.14.193+-ab585; see top of build.sh)"
-  echo "- mmzone.h zone_stat_item: IONCACHE enumerators=$(grep -c '^[[:space:]]*NR_IONCACHE_PAGES,' "$kernel/include/linux/mmzone.h") HIGHATOMIC enumerators=$(grep -c '^[[:space:]]*NR_FREE_HIGHATOMIC_PAGES,' "$kernel/include/linux/mmzone.h") (count N-1 variant; __put_task_struct CRC hypothesis, ABI-fix iter 11)"
+  echo "- mmzone.h: native (untouched); __put_task_struct CRC mismatch is a documented residual (stock internal tree differs from uploads; see CI-STATUS ABI fix)"
 } > "$out/fixups.log"
 kmake olddefconfig >> "$out/olddefconfig.log" 2>&1
 if [ "$fixup_sm5109" = "1" ]; then

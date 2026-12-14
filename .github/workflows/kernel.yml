@@ -29,9 +29,9 @@ on:
   workflow_dispatch:
     inputs:
       clang_url:
-        description: "Clang tarball URL — set from stock running.config CC_VERSION_TEXT before first build"
+        description: "Clang tarball URL — stock RMX3231/C21Y 4.14 clang r383902b (build.config.common in tree); r416183b was the 5.4 reference placeholder and 503-failed"
         required: false
-        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-12.0.0_r12/clang-r416183b.tar.gz"
+        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz"
   push:
     paths: [configs/**, device/rmx3231/config/**, patches/**, tools/**, .github/workflows/kernel.yml]
 
@@ -75,16 +75,24 @@ jobs:
           path: clang
           key: clang-r383902
 
-      - name: Download clang (URL from workflow_dispatch input / CC_VERSION_TEXT)
+      - name: Download clang (URL from workflow_dispatch input; default/fallback is stock r383902 so push runs are correct too)
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
           mkdir clang
-          curl -sSfL "${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-12.0.0_r12/clang-r416183b.tar.gz' }}" | tar xz -C clang
+          curl -sSfL "${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz' }}" | tar xz -C clang
 
       - name: Install host tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq binutils-aarch64-linux-gnu gcc-arm-linux-gnueabi bc bison flex libssl-dev libelf-dev cpio
+          sudo apt-get install -y -qq binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-arm-linux-gnueabi bc bison flex libssl-dev libelf-dev cpio
+
+      - name: Toolchain check (fail fast, versions in log)
+        run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
+          clang --version
+          ld.lld --version
+          which aarch64-linux-gnu-elfedit aarch64-linux-gnu-as aarch64-linux-gnu-ld aarch64-linux-gnu-ar arm-linux-gnueabi-gcc
+          test -x clang/bin/clang || { echo "::error::clang/bin/clang missing after download/cache"; ls -la clang clang/bin 2>&1 | head -50; exit 1; }
 
       - name: Build and check ABI (tools/build.sh variant; patches applied idempotently there)
         run: tools/build.sh ${{ matrix.variant }}
@@ -101,6 +109,9 @@ jobs:
             out/${{ matrix.variant }}/report.md
             out/${{ matrix.variant }}/abi.txt
             out/${{ matrix.variant }}/build.log
+            out/${{ matrix.variant }}/merge.log
+            out/${{ matrix.variant }}/olddefconfig.log
+            out/${{ matrix.variant }}/toolchain.log
             out/${{ matrix.variant }}/.config
             out/${{ matrix.variant }}/Module.symvers
             out/${{ matrix.variant }}/arch/arm64/boot/Image

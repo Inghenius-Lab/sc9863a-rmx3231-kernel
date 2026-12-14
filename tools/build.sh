@@ -11,12 +11,32 @@ out=$root/out/$variant
 export PATH="${CLANG_DIR:-$root/clang}/bin:$PATH"
 
 kmake() {
-  make -C "$kernel" O="$out" ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+  # 4.14.193 Android Makefile has NO LLVM=1 handling: CC defaults to
+  # $(CROSS_COMPILE)gcc and clang is detected via `$(CC) -v` (Kbuild.include).
+  # Official recipe in this tree (build.config.common / build.config.aarch64):
+  #   CC=clang LD=ld.lld CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu-
+  # (LLVM=1/LLVM_IAS=1 is a 5.x-ism from the 5.4 reference build.sh; on 4.14 it
+  #  was a no-op, CC stayed aarch64-linux-gnu-gcc which was not installed, and
+  #  prepare-compiler-check failed — run 49358538252. Do not reintroduce.)
+  make -C "$kernel" O="$out" ARCH=arm64 CC=clang LD=ld.lld \
+    CLANG_TRIPLE=aarch64-linux-gnu- \
     CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
     KCFLAGS=-D__ANDROID_COMMON_KERNEL__ "$@"
 }
 
 mkdir -p "$out"
+
+{
+  echo "### toolchain"
+  echo "clang: $(command -v clang || echo MISSING)"
+  clang --version 2>&1 | head -3 || true
+  echo "ld.lld: $(command -v ld.lld || echo MISSING)"
+  ld.lld --version 2>&1 | head -3 || true
+  for t in aarch64-linux-gnu-elfedit aarch64-linux-gnu-as aarch64-linux-gnu-ld aarch64-linux-gnu-ar aarch64-linux-gnu-gcc arm-linux-gnueabi-gcc; do
+    echo "$t: $(command -v "$t" || echo MISSING)"
+  done
+} | tee "$out/toolchain.log"
+
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
 fragargs=()
@@ -36,6 +56,8 @@ fi
 kmake olddefconfig > "$out/olddefconfig.log" 2>&1
 
 {
+  cat "$out/toolchain.log"
+  echo
   echo "### $variant"
   echo "Options that did not stick:"
   if [ ${#fragargs[@]} -gt 0 ]; then
@@ -48,7 +70,9 @@ kmake olddefconfig > "$out/olddefconfig.log" 2>&1
 } > "$out/report.md"
 
 if ! kmake -j"${JOBS:-$(nproc)}" Image modules > "$out/build.log" 2>&1; then
-  grep -nE 'error:|Error [0-9]' "$out/build.log" | head -20 || true
+  grep -nE 'error:|Error [0-9]' "$out/build.log" | head -40 || true
+  echo "--- build.log tail ---"
+  tail -n 60 "$out/build.log" || true
   exit 1
 fi
 

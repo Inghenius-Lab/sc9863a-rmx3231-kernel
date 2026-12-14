@@ -37,6 +37,17 @@ mkdir -p "$out"
   done
 } | tee "$out/toolchain.log"
 
+# realme 4.14 dtc backport bug (runs 49369628527 + 49371993233): scripts/dtc/Makefile
+# sets HOSTLDLIBS_dtc=-lyaml, but 4.14 scripts/Makefile.host expands
+# $(HOSTLOADLIBES_$(@F)) — so -lyaml never reached the dtc link and it died with
+# undefined yaml_* references even with libyaml-dev installed. Patch the fetched
+# tree (idempotent; CI fetches fresh each run). Requires libyaml-dev on host.
+if grep -q '^HOSTLDLIBS_dtc' "$kernel/scripts/dtc/Makefile"; then
+  sed -i 's/^HOSTLDLIBS_dtc/HOSTLOADLIBES_dtc/' "$kernel/scripts/dtc/Makefile"
+  echo "patched scripts/dtc/Makefile: HOSTLDLIBS_dtc -> HOSTLOADLIBES_dtc"
+fi
+grep -n 'HOSTLOADLIBES_dtc\|HOSTLDLIBS_dtc' "$kernel/scripts/dtc/Makefile" || true
+
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
 fragargs=()

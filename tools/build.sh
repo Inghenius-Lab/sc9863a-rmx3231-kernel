@@ -83,8 +83,28 @@ if ! "$kernel/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" "${fr
 fi
 kmake olddefconfig > "$out/olddefconfig.log" 2>&1
 
+# Config fixups required by inconsistencies in the C21Y tree vs RMX running.config:
+# - sprd_panel.c (built-in, CONFIG_DRM_SPRD=y) calls sm5109_set_voltage() unconditionally;
+#   provider drivers/regulator/sm5109-regulator.c is gated by CONFIG_REGULATOR_SM5109,
+#   which RMX running.config lacks entirely and C21Y sprd_sharkl3_defconfig also omits
+#   => vmlinux link "undefined symbol" (run 49376683629). Enable built-in (must be =y,
+#   not =m, to satisfy built-in panel code). Inert if no SM5109 device on the bus.
+{
+  echo "### config fixups (C21Y tree inconsistencies)"
+  "$kernel/scripts/config" --file "$out/.config" -e REGULATOR_SM5109
+  echo "- CONFIG_REGULATOR_SM5109=y (forced: sprd_panel.c calls sm5109_set_voltage unconditionally; provider sm5109-regulator.c; run 49376683629 link failure)"
+} > "$out/fixups.log"
+kmake olddefconfig >> "$out/olddefconfig.log" 2>&1
+grep -qx 'CONFIG_REGULATOR_SM5109=y' "$out/.config" || {
+  echo "::error::CONFIG_REGULATOR_SM5109 did not stick after fixup" >&2
+  grep SM5109 "$out/.config" || true
+  exit 1
+}
+
 {
   cat "$out/toolchain.log"
+  echo
+  cat "$out/fixups.log"
   echo
   echo "### $variant"
   echo "Options that did not stick:"

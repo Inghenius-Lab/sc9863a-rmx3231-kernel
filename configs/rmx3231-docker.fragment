@@ -9,6 +9,10 @@
 #  Tier A (active below): no core-struct resize found in 4.14 headers.
 #    Still gated in CI by tools/modcrc.py vs the RMX3231 stock module CRC dump;
 #    if the gate fails, drop the offending option, do not force-flash.
+#  CORRECTION (CI run 49383575064): BRIDGE_NETFILTER (sk_buff.nf_bridge),
+#    VLAN_8021Q (net_device.vlan_info) and BLK_DEV_THROTTLING
+#    (request_queue.td) DO insert core-struct fields and drifted 3232
+#    export CRCs stock-vs-docker. All three are now OFF below (Tier B prose).
 #  Tier B (commented): resize a core struct/array. Enable only in a separate
 #    CI variant after (a) a 4.14 padding patch and (b) a clean CRC report.
 #  Tier C (commented): known struct resize / no slot possible. Keep OFF in v1.
@@ -40,12 +44,16 @@ CONFIG_USER_NS=y
 CONFIG_DEVTMPFS=y
 
 # ================= Tier A: bridge / container networking ====================
-# 4.14 netdevice.h has no br_port field (IFF_BRIDGE_PORT priv_flag only),
-# so BRIDGE/BRIDGE_NETFILTER should not resize struct net_device.
+# Plain BRIDGE only. Three neighbours were dropped after header audit +
+# stock-vs-docker Module.symvers diff (3232 CRCs drifted, run 49383575064):
+#  OFF: BRIDGE_NETFILTER — adds `nf_bridge` field to struct sk_buff
+#       (include/linux/skbuff.h:703). Loses iptables filtering of bridged
+#       frames; plain NAT/port-publishing still works.
+#  OFF: VLAN_8021Q — adds `vlan_info` field to struct net_device
+#       (include/linux/netdevice.h:1759).
+#  OFF: BRIDGE_VLAN_FILTERING — depends on VLAN_8021Q (above), so also off.
+#       Loses 802.1Q-aware bridge ports; default Docker bridge unaffected.
 CONFIG_BRIDGE=y
-CONFIG_BRIDGE_NETFILTER=y
-CONFIG_VLAN_8021Q=y
-CONFIG_BRIDGE_VLAN_FILTERING=y
 CONFIG_VXLAN=y
 # IPVLAN intentionally OFF: cannot stick on stock, Kconfig depends on
 # NET_L3_MASTER_DEV (not set in RMX running.config; verified run 49358538252).
@@ -73,10 +81,12 @@ CONFIG_IP_SET_HASH_IP=y
 CONFIG_IP_SET_HASH_NET=y
 CONFIG_NETFILTER_XT_SET=y
 
-# ================= Tier A: blkcg throttling =================================
-# blk-cgroup.h (4.14) only gains extern blk_throtl_bio(); throtl_grp is
-# policy-allocated, expected no blkg resize. Ref 5.4 stock ships it =y.
-CONFIG_BLK_DEV_THROTTLING=y
+# ================= Tier B: blkcg throttling (OFF, dropped) ==================
+# OFF: BLK_DEV_THROTTLING — despite blkcg_gq being unchanged, it adds a
+# `td` (throtl_data *) field to struct request_queue (include/linux/
+# blkdev.h:599), drifting CRCs of all request_queue-referencing exports
+# (header audit + symvers diff, run 49383575064). Loses blkio --device-write-bps
+# style throttling only; plain Docker unaffected.
 
 # ================= Tier A: tmpfs xattr/ACL (systemd/NixOS in container) =====
 CONFIG_TMPFS_POSIX_ACL=y

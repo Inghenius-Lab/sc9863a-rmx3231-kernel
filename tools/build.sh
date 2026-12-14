@@ -136,6 +136,20 @@ fi
   fi
   echo "- kernel release via srctree/localversion '+-ab585' + no .git (exact stock vermagic release 4.14.193+-ab585; see top of build.sh)"
   echo "- mmzone.h: native (untouched); __put_task_struct CRC mismatch is a documented residual (stock internal tree differs from uploads; see CI-STATUS ABI fix)"
+  # INCREMENTAL_FS builtin (both variants): stock config has =m, and the vendor
+  # incrementalfs.ko's 5 filemap imports mismatch our kernel CRCs
+  # (generic_file_mmap, generic_file_read_iter, pagecache_get_page,
+  # truncate_inode_pages, unlock_page) — same stock-internal-tree divergence
+  # class as __put_task_struct. Built-in eliminates the load-time reject: the
+  # kernel image registers incfs itself, no vendor .ko load needed. No
+  # INCREMENTAL_FS-conditional fields exist in fs.h/mm_types.h/pagemap.h
+  # (checked), so core-struct CRCs should not move (verified post-build via
+  # abi.txt; CI-STATUS "IncrementalFS builtin" section). The repo CRC dump
+  # (device/rmx3231/config/module_crcs.tsv) deliberately still excludes
+  # incrementalfs (builtin-superseded); backup/module_crcs_full.tsv retains it
+  # for local full checks (which will still flag it — moot once builtin).
+  "$kernel/scripts/config" --file "$out/.config" -e INCREMENTAL_FS
+  echo "- CONFIG_INCREMENTAL_FS=y (forced builtin, both variants: supersedes vendor incrementalfs.ko whose 5 filemap CRCs mismatch)"
 } > "$out/fixups.log"
 kmake olddefconfig >> "$out/olddefconfig.log" 2>&1
 if [ "$fixup_sm5109" = "1" ]; then
@@ -145,6 +159,12 @@ if [ "$fixup_sm5109" = "1" ]; then
     exit 1
   }
 fi
+grep -qx 'CONFIG_INCREMENTAL_FS=y' "$out/.config" || {
+  echo "::error::CONFIG_INCREMENTAL_FS did not stick as =y after fixup" >&2
+  grep INCREMENTAL_FS "$out/.config" || true
+  exit 1
+}
+echo "fixup verified: CONFIG_INCREMENTAL_FS=y in built .config"
 
 {
   cat "$out/toolchain.log"

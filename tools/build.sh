@@ -48,6 +48,23 @@ if grep -q '^HOSTLDLIBS_dtc' "$kernel/scripts/dtc/Makefile"; then
 fi
 grep -n 'HOSTLOADLIBES_dtc\|HOSTLDLIBS_dtc' "$kernel/scripts/dtc/Makefile" || true
 
+# Missing Himax HX83112 touch sources in C21Y tree (run 49373437453:
+# "No rule to make target 'himax_ic_HX83112.o'"). Vendor the files from the
+# realme C31/C35 AndroidR tree (4.14.199, same modular framework; see
+# patches/himax-ts/README.provenance.txt). Copy only if missing (idempotent).
+himax_dir="$kernel/drivers/input/touchscreen/himax-ts"
+for f in himax_ic_HX83112.c himax_ic_HX83112.h; do
+  if [ -f "$root/patches/himax-ts/$f" ] && [ ! -f "$himax_dir/$f" ]; then
+    cp "$root/patches/himax-ts/$f" "$himax_dir/$f"
+    echo "vendored $f from patches/himax-ts/ (missing in C21Y tree)"
+  fi
+done
+if grep -qx 'CONFIG_TOUCHSCREEN_HIMAX_IC_HX83112=y' "$root/device/rmx3231/config/running.config" \
+   && [ ! -f "$himax_dir/himax_ic_HX83112.c" ]; then
+  echo "::error::himax_ic_HX83112.c missing in kernel tree and vendored copy unavailable" >&2
+  exit 1
+fi
+
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
 fragargs=()

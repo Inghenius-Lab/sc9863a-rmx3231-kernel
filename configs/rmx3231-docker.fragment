@@ -54,6 +54,10 @@ CONFIG_DEVTMPFS=y
 #  OFF: BRIDGE_VLAN_FILTERING — depends on VLAN_8021Q (above), so also off.
 #       Loses 802.1Q-aware bridge ports; default Docker bridge unaffected.
 CONFIG_BRIDGE=y
+# Explicit unset: BRIDGE=y otherwise defaults BRIDGE_NETFILTER to =m on this
+# tree (seen in run 49398748133 .config), and IS_ENABLED(m) still adds the
+# sk_buff nf_bridge field above. Keep it fully off.
+# CONFIG_BRIDGE_NETFILTER is not set
 CONFIG_VXLAN=y
 # IPVLAN intentionally OFF: cannot stick on stock, Kconfig depends on
 # NET_L3_MASTER_DEV (not set in RMX running.config; verified run 49358538252).

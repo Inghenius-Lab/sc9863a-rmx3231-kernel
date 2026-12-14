@@ -74,10 +74,33 @@ fi
 # "4.14.193+-ab585 SMP preempt mod_unload modversions aarch64" (readelf
 # .modinfo on backup/vendor-modules/*.ko). Without this, CI builds release
 # as "4.14.193+" (setlocalversion scm-short "+" on the shallow CI clone).
-# scripts/setlocalversion: if .scmversion exists in srctree, it is catted
-# verbatim as the scm suffix (and git/dirty logic is skipped).
-printf '+-ab585\n' > "$kernel/.scmversion"
-echo "wrote .scmversion '+-ab585' (target release 4.14.193+-ab585)"
+# Why not .scmversion (tried run 49398748133, still released "4.14.193+"):
+# in the CONFIG_LOCALVERSION_AUTO=n branch, setlocalversion appends only a
+# literal "+" when scm_version --short is non-empty; the .scmversion file
+# content is only used in full (AUTO=y) mode.
+# Working method (AUTO=n): a `localversion*` file in srctree is prepended by
+# collect_files, and if scm_version returns empty no "+" is appended.
+# scm_version is empty when srctree is not a git repo root (rm -rf .git;
+# parent checkout also yields non-empty --show-cdup, skipping the git block).
+rm -rf "$kernel/.git"
+rm -f "$kernel/.scmversion"
+printf '+-ab585\n' > "$kernel/localversion"
+echo "wrote srctree/localversion '+-ab585', removed kernel/.git (target release 4.14.193+-ab585)"
+
+# mmzone IONCACHE hypothesis (ABI-fix iteration 9): __put_task_struct is the
+# sole remaining CRC mismatch (stock 0xcf70b17d; C11 build 0x37f3ccf7;
+# C21Y build 0xe0d8710d). Between the two upload trees, the only
+# struct-affecting header diffs reachable from task_struct are kobject.h
+# UEVENT_NUM_ENVP (36 C21Y / 32 C11) and mmzone.h NR_IONCACHE_PAGES
+# (present C21Y / absent C11). C11 already matches stock on kobject-family
+# symbols (UE32), so test the untested combo UE32+ION: insert the enumerator
+# at its C21Y position. Idempotent; logged in fixups.log below via report.
+if ! grep -q 'NR_IONCACHE_PAGES' "$kernel/include/linux/mmzone.h" \
+   && grep -q 'NR_FREE_CMA_PAGES' "$kernel/include/linux/mmzone.h"; then
+  sed -i 's/^\(\s*NR_FREE_CMA_PAGES,\)$/\1\n\tNR_IONCACHE_PAGES,/' "$kernel/include/linux/mmzone.h"
+  echo "patched mmzone.h: inserted NR_IONCACHE_PAGES after NR_FREE_CMA_PAGES (ABI hypothesis test)"
+fi
+grep -n 'NR_IONCACHE_PAGES\|NR_FREE_CMA_PAGES' "$kernel/include/linux/mmzone.h" | head -5
 
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
@@ -116,7 +139,8 @@ fi
   else
     echo "- SM5109 fixup not needed on this tree (no REGULATOR_SM5109 symbol and/or panel does not reference sm5109_set_voltage)"
   fi
-  echo "- kernel release via .scmversion '+-ab585' (exact stock vermagic release 4.14.193+-ab585; see top of build.sh)"
+  echo "- kernel release via srctree/localversion '+-ab585' + no .git (exact stock vermagic release 4.14.193+-ab585; see top of build.sh)"
+  echo "- mmzone.h NR_IONCACHE_PAGES: $(grep -c NR_IONCACHE_PAGES "$kernel/include/linux/mmzone.h") present (inserted if absent; __put_task_struct CRC hypothesis, ABI-fix iter 9)"
 } > "$out/fixups.log"
 kmake olddefconfig >> "$out/olddefconfig.log" 2>&1
 if [ "$fixup_sm5109" = "1" ]; then

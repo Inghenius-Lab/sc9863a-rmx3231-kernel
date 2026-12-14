@@ -78,13 +78,35 @@ jobs:
       - name: Download clang (URL from workflow_dispatch input; default/fallback is stock r383902 so push runs are correct too)
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
-          mkdir clang
-          curl -sSfL "${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz' }}" | tar xz -C clang
+          # googlesource +archive endpoints intermittently return HTTP 503
+          # (run 49369628527: rmx-docker job died here while rmx-stock succeeded
+          #  seconds earlier with the same URL). Retry with backoff, verify tarball.
+          URL="${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz' }}"
+          mkdir -p clang
+          for attempt in 1 2 3 4 5; do
+            echo "clang download attempt $attempt/5: $URL"
+            rm -f clang.tar.gz
+            rm -rf clang && mkdir clang
+            if curl -fL --retry 5 --retry-delay 15 --retry-all-errors -o clang.tar.gz "$URL" \
+               && tar tzf clang.tar.gz > /dev/null \
+               && tar xz -f clang.tar.gz -C clang \
+               && test -x clang/bin/clang; then
+              echo "clang download OK on attempt $attempt ($(du -h clang.tar.gz | cut -f1))"
+              clang/bin/clang --version | head -2
+              break
+            fi
+            echo "::warning::clang download attempt $attempt failed"
+            if [ "$attempt" = "5" ]; then
+              echo "::error::clang download failed after 5 attempts: $URL"
+              exit 1
+            fi
+            sleep 20
+          done
 
       - name: Install host tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-arm-linux-gnueabi bc bison flex libssl-dev libelf-dev cpio
+          sudo apt-get install -y -qq binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-arm-linux-gnueabi bc bison flex libssl-dev libelf-dev libyaml-dev cpio
 
       - name: Toolchain check (fail fast, versions in log)
         run: |
@@ -92,6 +114,7 @@ jobs:
           clang --version
           ld.lld --version
           which aarch64-linux-gnu-elfedit aarch64-linux-gnu-as aarch64-linux-gnu-ld aarch64-linux-gnu-ar arm-linux-gnueabi-gcc
+          ls -l /usr/include/yaml.h /usr/lib/x86_64-linux-gnu/libyaml.so 2>&1 || true
           test -x clang/bin/clang || { echo "::error::clang/bin/clang missing after download/cache"; ls -la clang clang/bin 2>&1 | head -50; exit 1; }
 
       - name: Build and check ABI (tools/build.sh variant; patches applied idempotently there)

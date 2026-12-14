@@ -1,0 +1,106 @@
+# kernel-rmx3231.yml — PREPARED ONLY, DO NOT RUN until REPORT.md gates pass.
+# Adapted from ForeverInLaw/sc9863a-server-kernel .github/workflows/kernel.yml
+# (same shape: checkout -> fetch pinned kernel -> cache clang -> tools/build.sh
+#  -> modcrc.py ABI report -> upload-artifact), but for RMX3231's REAL base:
+#
+#   realme-official 4.14.193 source (C21Y AndroidR tree, sprd_sharkl3 family)
+#   NOT Aether 5.4 (Yazz246/Aether_Kernel-A665L) — that tree is 5.4.286 for
+#   ITEL A665L; RMX3231 stock is 4.14.193/Android 11/VNDK30. A 5.4 Image on
+#   RMX vendor (4.14 .ko set, 5.4-vs-4.14 DT bindings) is expected to fail
+#   CRC/module_layout and HAL expectations. See REPORT.md §2/§4.
+#
+# Prerequisites in the fork BEFORE first dispatch (see REPORT.md §6):
+#   device/rmx3231/config/running.config   (from phone /proc/config.gz, later)
+#   device/rmx3231/config/module_crcs.tsv  (from phone vendor .ko dump, later)
+#   configs/rmx3231-docker.fragment        (this prep dir, copy in)
+#   tools/build.sh + tools/modcrc.py       (adapted from ForeverInLaw, adjust
+#                                           KERNEL_DIR/config paths per REPORT §6)
+#   ARM64 defconfig seed if running.config is rejected: sprd_sharkl3_defconfig
+#
+# Install: cp github-actions/kernel-rmx3231.yml  <fork>/.github/workflows/kernel.yml
+# Run:     Actions tab -> "kernel-rmx3231" -> Run workflow (workflow_dispatch)
+# Artifacts: kernel-rmx3231-stock, kernel-rmx3231-docker (Image, .config,
+#            Module.symvers, abi.txt, report.md, build.log). NO boot.img is
+#            produced by CI; repack with stock boot_b via tools/repack-boot.sh
+#            locally (header v2, AVB footer) — never flash boot_a (slot b active).
+name: kernel-rmx3231
+
+on:
+  workflow_dispatch:
+    inputs:
+      clang_url:
+        description: "Clang tarball URL — set from stock running.config CC_VERSION_TEXT before first build"
+        required: false
+        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-12.0.0_r12/clang-r416183b.tar.gz"
+  push:
+    paths: [configs/**, device/rmx3231/config/**, patches/**, tools/**, .github/workflows/kernel.yml]
+
+concurrency:
+  group: kernel-rmx3231-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # realme C21Y AndroidR kernel source, 4.14.193 (VERSION=4 PATCHLEVEL=14 SUBLEVEL=193)
+  KERNEL_REPO: https://github.com/realme-kernel-opensource/realme_C21Y-AndroidR-kernel-source
+  KERNEL_SHA: 3e85eafa35a4915079900d50834fb184a05c65db
+  DEFCONFIG_SEED: sprd_sharkl3_defconfig
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [rmx-stock, rmx-docker]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard — running.config + CRC dump must exist (from phone, later)
+        run: |
+          test -s device/rmx3231/config/running.config || { echo "::error::missing device/rmx3231/config/running.config — extract phone /proc/config.gz first (REPORT §7)"; exit 1; }
+          test -s device/rmx3231/config/module_crcs.tsv || { echo "::error::missing device/rmx3231/config/module_crcs.tsv — dump phone vendor .ko CRCs first (REPORT §7)"; exit 1; }
+          grep -q "Linux/arm64 4.14" device/rmx3231/config/running.config || echo "::warning::running.config is not 4.14 — verify before trusting this workflow"
+
+      - name: Fetch kernel source (pinned 4.14.193)
+        run: |
+          git init -q kernel && cd kernel
+          git fetch -q --depth 1 "$KERNEL_REPO" "$KERNEL_SHA" && git checkout -q FETCH_HEAD
+          head -5 Makefile
+
+      - name: Cache clang
+        id: clang
+        uses: actions/cache@v4
+        with:
+          path: clang
+          key: clang-r383902
+
+      - name: Download clang (URL from workflow_dispatch input / CC_VERSION_TEXT)
+        if: steps.clang.outputs.cache-hit != 'true'
+        run: |
+          mkdir clang
+          curl -sSfL "${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-12.0.0_r12/clang-r416183b.tar.gz' }}" | tar xz -C clang
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq binutils-aarch64-linux-gnu gcc-arm-linux-gnueabi bc bison flex libssl-dev libelf-dev cpio
+
+      - name: Build and check ABI (tools/build.sh variant; patches applied idempotently there)
+        run: tools/build.sh ${{ matrix.variant }}
+
+      - name: Summary
+        if: always()
+        run: cat out/${{ matrix.variant }}/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-${{ matrix.variant }}
+          path: |
+            out/${{ matrix.variant }}/report.md
+            out/${{ matrix.variant }}/abi.txt
+            out/${{ matrix.variant }}/build.log
+            out/${{ matrix.variant }}/.config
+            out/${{ matrix.variant }}/Module.symvers
+            out/${{ matrix.variant }}/arch/arm64/boot/Image

@@ -87,20 +87,32 @@ rm -f "$kernel/.scmversion"
 printf '+-ab585\n' > "$kernel/localversion"
 echo "wrote srctree/localversion '+-ab585', removed kernel/.git (target release 4.14.193+-ab585)"
 
-# mmzone IONCACHE hypothesis (ABI-fix iteration 9): __put_task_struct is the
-# sole remaining CRC mismatch (stock 0xcf70b17d; C11 build 0x37f3ccf7;
-# C21Y build 0xe0d8710d). Between the two upload trees, the only
-# struct-affecting header diffs reachable from task_struct are kobject.h
-# UEVENT_NUM_ENVP (36 C21Y / 32 C11) and mmzone.h NR_IONCACHE_PAGES
-# (present C21Y / absent C11). C11 already matches stock on kobject-family
-# symbols (UE32), so test the untested combo UE32+ION: insert the enumerator
-# at its C21Y position. Idempotent; logged in fixups.log below via report.
+# mmzone zone_stat_item variant (ABI-fix iterations 9-10): __put_task_struct
+# is the sole remaining CRC mismatch (stock 0xcf70b17d). Its CRC demonstrably
+# depends on this enum (inserting IONCACHE moved it 0x37f3ccf7 -> 0x8affcd3d,
+# run 49403635323). Upload-tree variants: C21Y/C31 = ION between CMA and
+# HIGHATOMIC; C11-2021/C30 = no ION, HIGHATOMIC present; C21 (SC9863A
+# AndroidR) = ION under OPLUS_FEATURE_HEALTHINFO and NO HIGHATOMIC enumerator.
+# Iteration 10 tests the C21-style variant on the C11 tree: ION present,
+# HIGHATOMIC enumerator removed. To keep C11 page_alloc.c compiling (it uses
+# NR_FREE_HIGHATOMIC_PAGES in 5 places), alias it to NR_FREE_PAGES after the
+# enum; vmstat_text slot label renamed to match. NR_VM_ZONE_STAT_ITEMS is
+# unchanged (one enumerator swapped for another). Idempotent.
 if ! grep -q 'NR_IONCACHE_PAGES' "$kernel/include/linux/mmzone.h" \
    && grep -q 'NR_FREE_CMA_PAGES' "$kernel/include/linux/mmzone.h"; then
   sed -i 's/^\(\s*NR_FREE_CMA_PAGES,\)$/\1\n\tNR_IONCACHE_PAGES,/' "$kernel/include/linux/mmzone.h"
-  echo "patched mmzone.h: inserted NR_IONCACHE_PAGES after NR_FREE_CMA_PAGES (ABI hypothesis test)"
+  echo "patched mmzone.h: inserted NR_IONCACHE_PAGES after NR_FREE_CMA_PAGES"
 fi
-grep -n 'NR_IONCACHE_PAGES\|NR_FREE_CMA_PAGES' "$kernel/include/linux/mmzone.h" | head -5
+if grep -q '^\s*NR_FREE_HIGHATOMIC_PAGES,' "$kernel/include/linux/mmzone.h"; then
+  sed -i '/^\s*NR_FREE_HIGHATOMIC_PAGES,/d' "$kernel/include/linux/mmzone.h"
+  sed -i 's/^\(.*NR_VM_ZONE_STAT_ITEMS };\)$/\1\n#define NR_FREE_HIGHATOMIC_PAGES NR_FREE_PAGES/' "$kernel/include/linux/mmzone.h"
+  echo "patched mmzone.h: removed NR_FREE_HIGHATOMIC_PAGES enumerator, added compatibility #define"
+fi
+if grep -q '"nr_high_atomic"' "$kernel/mm/vmstat.c"; then
+  sed -i 's/"nr_high_atomic"/"nr_ioncache_pages"/' "$kernel/mm/vmstat.c"
+  echo "patched mm/vmstat.c: vmstat_text slot label nr_high_atomic -> nr_ioncache_pages"
+fi
+grep -n 'NR_IONCACHE_PAGES\|NR_FREE_HIGHATOMIC_PAGES\|NR_VM_ZONE_STAT_ITEMS' "$kernel/include/linux/mmzone.h" | head -8
 
 cp "$root/device/rmx3231/config/running.config" "$out/.config"
 
@@ -140,7 +152,7 @@ fi
     echo "- SM5109 fixup not needed on this tree (no REGULATOR_SM5109 symbol and/or panel does not reference sm5109_set_voltage)"
   fi
   echo "- kernel release via srctree/localversion '+-ab585' + no .git (exact stock vermagic release 4.14.193+-ab585; see top of build.sh)"
-  echo "- mmzone.h NR_IONCACHE_PAGES: $(grep -c NR_IONCACHE_PAGES "$kernel/include/linux/mmzone.h") present (inserted if absent; __put_task_struct CRC hypothesis, ABI-fix iter 9)"
+  echo "- mmzone.h zone_stat_item: NR_IONCACHE_PAGES count=$(grep -c 'NR_IONCACHE_PAGES,' "$kernel/include/linux/mmzone.h") enumerator, HIGHATOMIC enumerator count=$(grep -c '^[[:space:]]*NR_FREE_HIGHATOMIC_PAGES,' "$kernel/include/linux/mmzone.h") (C21-style variant; __put_task_struct CRC hypothesis, ABI-fix iter 10)"
 } > "$out/fixups.log"
 kmake olddefconfig >> "$out/olddefconfig.log" 2>&1
 if [ "$fixup_sm5109" = "1" ]; then

@@ -97,14 +97,29 @@ echo "wrote srctree/localversion '+-ab585', removed kernel/.git (target release 
 # official C11-2021 source); see CI-STATUS.md "ABI fix" for the full trail.
 # The residual reject is one tracing module (trace_runqlat_bytedancy).
 
-cp "$root/device/rmx3231/config/running.config" "$out/.config"
-
+# Variant matrix (v3 bootfail diagnosis, see BOOTFAIL-ANALYSIS.md):
+#  rmx-stock    running.config only (+ fixups)
+#  rmx-docker   running.config + docker Tier-A fragment (+ fixups)
+#  rmx-defconfig  sprd_sharkl3_defconfig seed (tree's own config, NO
+#               running.config merge) + docker fragment (+ fixups);
+#               fidelity diff vs running.config is warn-only for this variant
+#  rmx-headless running.config + fixups, minus display/gpu/camera/touch/
+#               sound (boot-isolation test: reach adb without GUI stack)
 fragargs=()
 case "$variant" in
   rmx-stock) ;;
   rmx-docker) fragargs=("$root/configs/rmx3231-docker.fragment") ;;
+  rmx-defconfig) fragargs=("$root/configs/rmx3231-docker.fragment") ;;
+  rmx-headless) ;;
   *) echo "unknown variant: $variant" >&2; exit 2 ;;
 esac
+
+if [ "$variant" = "rmx-defconfig" ]; then
+  echo "rmx-defconfig: seeding .config from ${DEFCONFIG_SEED:-sprd_sharkl3_defconfig} (no running.config merge)"
+  kmake "${DEFCONFIG_SEED:-sprd_sharkl3_defconfig}" > "$out/merge.log" 2>&1
+else
+  cp "$root/device/rmx3231/config/running.config" "$out/.config"
+fi
 
 if ! "$kernel/scripts/kconfig/merge_config.sh" -m -O "$out" "$out/.config" "${fragargs[@]}" > "$out/merge.log" 2>&1; then
   echo "merge_config failed; falling back to sprd_sharkl3_defconfig"
@@ -150,6 +165,19 @@ fi
   # for local full checks (which will still flag it — moot once builtin).
   "$kernel/scripts/config" --file "$out/.config" -e INCREMENTAL_FS
   echo "- CONFIG_INCREMENTAL_FS=y (forced builtin, both variants: supersedes vendor incrementalfs.ko whose 5 filemap CRCs mismatch)"
+  # Headless isolation disables (rmx-headless only): display/gpu/camera/touch/
+  # sound off, to test whether the boot panic is in that stack. Success
+  # criterion for the flash test is adb response, not a GUI. Children cascade
+  # off via olddefconfig. List file feeds the fidelity allowlist below.
+  if [ "$variant" = "rmx-headless" ]; then
+    HEADLESS_OFF="CONFIG_DRM_SPRD CONFIG_DRM_SPRD_GSP CONFIG_DRM_PANEL CONFIG_TOUCHSCREEN_ADAPTIVE CONFIG_TOUCHSCREEN_HIMAX_COMMON CONFIG_TOUCHSCREEN_FTS CONFIG_TOUCHSCREEN_JADARD_COMMON CONFIG_SND CONFIG_SPRD_CAM_PW_DOMAIN_R5P0"
+    : > "$out/headless-off.txt"
+    for sym in $HEADLESS_OFF; do
+      "$kernel/scripts/config" --file "$out/.config" -d "${sym#CONFIG_}"
+      echo "$sym" >> "$out/headless-off.txt"
+      echo "- HEADLESS disable $sym (rmx-headless isolation variant)"
+    done
+  fi
   # OEM module-signing public key (bootfail fix, v2): stock config has
   # MODULE_SIG_FORCE=y, and CI builds autogenerate a fresh signing key
   # (certs/signing_key.pem) embedded as the ONLY trusted key. Vendor modules
@@ -206,9 +234,14 @@ fi
 # unexpected drift (e.g. a driver flipping y/m/n due to Kconfig differences)
 # and FAILS the build so it cannot silently ship. Full diff -> config-diff.log.
 python3 - "$root/device/rmx3231/config/running.config" "$out/.config" "$variant" "$out/config-diff.log" ${fragargs[@]+"${fragargs[@]}"} <<'PYEOF'
-import re, sys
+import os, re, sys
 run_path, built_path, variant, log_path = sys.argv[1:5]
 frag_paths = sys.argv[5:]
+warn_only = (variant == "rmx-defconfig")  # defconfig-seed: diff vs running.config is informational
+headless_off = []
+hf = os.path.join(os.path.dirname(log_path), "headless-off.txt")
+if os.path.exists(hf):
+    headless_off = [l.strip() for l in open(hf) if l.strip()]
 def parse(p):
     d = {}
     for line in open(p):
@@ -234,9 +267,14 @@ allowed_gained = frag_syms | FIXUPS | SELECTED_BY_BRIDGE | RENAME_GAINED
 changed = [(k, run[k], built[k]) for k in sorted(set(run) & set(built)) if run[k] != built[k]]
 lost = [(k, run[k]) for k in sorted(set(run) - set(built))]
 gained = [(k, built[k]) for k in sorted(set(built) - set(run))]
+def headless_allowed(k, b):
+    # rmx-headless: intentional disables (and their cascaded children,
+    # matched by "<SYMBOL>_" prefix) that turn y/m -> n are expected.
+    if b != "n": return False
+    return any(k == o or k.startswith(o + "_") for o in headless_off)
 unexpected = []
 for k, a, b in changed:
-    if k not in allowed_changed: unexpected.append(f"CHANGED {k}: {a} -> {b}")
+    if k not in allowed_changed and not headless_allowed(k, b): unexpected.append(f"CHANGED {k}: {a} -> {b}")
 for k, a in lost:
     if k not in allowed_lost: unexpected.append(f"LOST {k} (was {a})")
 for k, b in gained:
@@ -250,10 +288,10 @@ with open(log_path, "w") as f:
     for k, b in gained:
         if b != "n": f.write(f"GAINED  {k}={b}\n")
     if unexpected:
-        f.write("UNEXPECTED (build FAILS):\n")
+        f.write("UNEXPECTED (build FAILS):\n" if not warn_only else "UNEXPECTED vs running.config (WARN-ONLY for defconfig-seed variant):\n")
         for u in unexpected: f.write(f"  {u}\n")
     print(open(log_path).read())
-if unexpected:
+if unexpected and not warn_only:
     print("::error::unexpected config drift vs running.config (see config-diff.log)", file=sys.stderr)
     sys.exit(1)
 PYEOF

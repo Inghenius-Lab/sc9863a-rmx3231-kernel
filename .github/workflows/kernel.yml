@@ -32,9 +32,9 @@ on:
   workflow_dispatch:
     inputs:
       clang_url:
-        description: "Clang tarball URL — stock RMX3231/C21Y 4.14 clang r383902b (build.config.common in tree); r416183b was the 5.4 reference placeholder and 503-failed"
+        description: "Clang tarball URL — STOCK-identical clang r383902b 11.0.2 (6573524, per stock Image Linux-version string; the r31/r383902 archive is 11.0.1/6443078, v3-C compiler fix)"
         required: false
-        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz"
+        default: "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r37/clang-r383902b.tar.gz"
   push:
     paths: [configs/**, device/rmx3231/config/**, patches/**, tools/**, .github/workflows/kernel.yml]
 
@@ -59,7 +59,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [rmx-stock, rmx-docker]
+        # v3 bootfail variants: rmx-defconfig (tree defconfig seed + docker
+        # fragment) and rmx-headless (running.config minus display/gpu/
+        # camera/touch/sound) added alongside stock/docker. See
+        # BOOTFAIL-ANALYSIS.md v3 section.
+        variant: [rmx-stock, rmx-docker, rmx-defconfig, rmx-headless]
     steps:
       - uses: actions/checkout@v4
 
@@ -80,15 +84,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: clang
-          key: clang-r383902
+          # Key MUST match the default clang_url (r383902b/6573524); a stale
+          # r383902 (6443078) cache entry here would silently build with the
+          # wrong compiler. If you dispatch a different clang_url, bump this.
+          key: clang-r383902b-6573524
 
-      - name: Download clang (URL from workflow_dispatch input; default/fallback is stock r383902 so push runs are correct too)
+      - name: Download clang (URL from workflow_dispatch input; default/fallback is stock r383902b so push runs are correct too)
         if: steps.clang.outputs.cache-hit != 'true'
         run: |
           # googlesource +archive endpoints intermittently return HTTP 503
           # (run 49369628527: rmx-docker job died here while rmx-stock succeeded
           #  seconds earlier with the same URL). Retry with backoff, verify tarball.
-          URL="${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r31/clang-r383902.tar.gz' }}"
+          URL="${{ inputs.clang_url || 'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-11.0.0_r37/clang-r383902b.tar.gz' }}"
           mkdir -p clang
           for attempt in 1 2 3 4 5; do
             echo "clang download attempt $attempt/5: $URL"
@@ -119,6 +126,7 @@ jobs:
         run: |
           export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           clang --version
+          clang --version | grep -q '6573524' || echo "::warning::clang is not stock-identical r383902b (6573524 / 11.0.2) — check clang_url input and cache key (see v3-C in BOOTFAIL-ANALYSIS.md)"
           ld.lld --version
           which aarch64-linux-gnu-elfedit aarch64-linux-gnu-as aarch64-linux-gnu-ld aarch64-linux-gnu-ar arm-linux-gnueabi-gcc
           ls -l /usr/include/yaml.h /usr/lib/x86_64-linux-gnu/libyaml.so 2>&1 || true

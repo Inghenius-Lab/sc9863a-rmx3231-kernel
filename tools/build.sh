@@ -70,6 +70,15 @@ if grep -qx 'CONFIG_TOUCHSCREEN_HIMAX_IC_HX83112=y' "$root/device/rmx3231/config
   exit 1
 fi
 
+# rmx-headless only: drivers/input/touchscreen/Makefile has an UNCONDITIONAL
+# `obj-y += ili9882N/` (Ilitek driver, no Kconfig gate — always built in stock
+# too). To truly disable touch in the headless isolation variant, gate it on
+# an undefined config symbol (empty expansion = directory not visited).
+if [ "$variant" = "rmx-headless" ]; then
+  sed -i 's|^obj-y[[:space:]]*+= ili9882N/|obj-$(CONFIG_TOUCHSCREEN_ILI9882N) += ili9882N/|' "$kernel/drivers/input/touchscreen/Makefile"
+  grep -n 'ili9882N' "$kernel/drivers/input/touchscreen/Makefile" | head -3
+fi
+
 # Exact stock kernel release for vermagic matching: vendor .ko vermagic is
 # "4.14.193+-ab585 SMP preempt mod_unload modversions aarch64" (readelf
 # .modinfo on backup/vendor-modules/*.ko). Without this, CI builds release
@@ -170,7 +179,7 @@ fi
   # criterion for the flash test is adb response, not a GUI. Children cascade
   # off via olddefconfig. List file feeds the fidelity allowlist below.
   if [ "$variant" = "rmx-headless" ]; then
-    HEADLESS_OFF="CONFIG_DRM_SPRD CONFIG_DRM_SPRD_GSP CONFIG_DRM_PANEL CONFIG_TOUCHSCREEN_ADAPTIVE CONFIG_TOUCHSCREEN_HIMAX_COMMON CONFIG_TOUCHSCREEN_FTS CONFIG_TOUCHSCREEN_JADARD_COMMON CONFIG_SND CONFIG_SPRD_CAM_PW_DOMAIN_R5P0"
+    HEADLESS_OFF="CONFIG_DRM_SPRD CONFIG_DRM_SPRD_GSP CONFIG_DRM_PANEL CONFIG_TOUCHSCREEN_ADAPTIVE CONFIG_TOUCHSCREEN_HIMAX_COMMON CONFIG_TOUCHSCREEN_HIMAX_CHIPSET CONFIG_TOUCHSCREEN_FTS CONFIG_TOUCHSCREEN_FTS_CHIPSET CONFIG_TOUCHSCREEN_JADARD_COMMON CONFIG_TOUCHSCREEN_JADARD_CHIPSET CONFIG_SND CONFIG_SPRD_CAM_PW_DOMAIN_R5P0"
     : > "$out/headless-off.txt"
     for sym in $HEADLESS_OFF; do
       "$kernel/scripts/config" --file "$out/.config" -d "${sym#CONFIG_}"

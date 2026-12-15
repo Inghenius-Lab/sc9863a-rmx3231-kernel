@@ -144,6 +144,7 @@ jobs:
             out/${{ matrix.variant }}/olddefconfig.log
             out/${{ matrix.variant }}/toolchain.log
             out/${{ matrix.variant }}/fixups.log
+            out/${{ matrix.variant }}/config-diff.log
             out/${{ matrix.variant }}/.config
             out/${{ matrix.variant }}/Module.symvers
             out/${{ matrix.variant }}/arch/arm64/boot/Image

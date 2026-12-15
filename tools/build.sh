@@ -267,16 +267,38 @@ allowed_gained = frag_syms | FIXUPS | SELECTED_BY_BRIDGE | RENAME_GAINED
 changed = [(k, run[k], built[k]) for k in sorted(set(run) & set(built)) if run[k] != built[k]]
 lost = [(k, run[k]) for k in sorted(set(run) - set(built))]
 gained = [(k, built[k]) for k in sorted(set(built) - set(run))]
+def headless_family(k):
+    # rmx-headless cascades: children of a disabled parent either turn n
+    # (CHANGED) or vanish from .config entirely (LOST, invisible symbols).
+    # Match by off-symbol stem (strip trailing _COMMON/_CHIPSET) so e.g.
+    # TOUCHSCREEN_HIMAX_COMMON covers TOUCHSCREEN_HIMAX_IC_* children.
+    for o in headless_off:
+        stem = o
+        for suf in ("_COMMON", "_CHIPSET"):
+            if stem.endswith(suf): stem = stem[:-len(suf)]
+        if k == o or k.startswith(o + "_") or k.startswith(stem + "_"):
+            return True
+    return False
+HEADLESS_EXTRA_LOST = {
+    # DRM helpers selected by DRM_SPRD, videomode helper, himax/jadard DB
+    # toggles, USB audio/midi gadget functions depending on SND, hid keys.
+    "CONFIG_DRM_GEM_CMA_HELPER", "CONFIG_DRM_KMS_CMA_HELPER", "CONFIG_DRM_MIPI_DSI",
+    "CONFIG_VIDEOMODE_HELPERS", "CONFIG_HMX_DB", "CONFIG_JD_DB", "CONFIG_JD_FB",
+    "CONFIG_HID_PRODIKEYS", "CONFIG_USB_CONFIGFS_F_AUDIO_SRC", "CONFIG_USB_CONFIGFS_F_MIDI",
+    "CONFIG_USB_CONFIGFS_F_UAC1", "CONFIG_USB_CONFIGFS_F_UAC1_LEGACY", "CONFIG_USB_CONFIGFS_F_UAC2",
+    "CONFIG_USB_F_AUDIO_SRC", "CONFIG_USB_F_MIDI",
+}
 def headless_allowed(k, b):
-    # rmx-headless: intentional disables (and their cascaded children,
-    # matched by "<SYMBOL>_" prefix) that turn y/m -> n are expected.
     if b != "n": return False
-    return any(k == o or k.startswith(o + "_") for o in headless_off)
+    return headless_family(k)
 unexpected = []
 for k, a, b in changed:
     if k not in allowed_changed and not headless_allowed(k, b): unexpected.append(f"CHANGED {k}: {a} -> {b}")
 for k, a in lost:
-    if k not in allowed_lost: unexpected.append(f"LOST {k} (was {a})")
+    if k in allowed_lost: continue
+    # rmx-headless: cascaded children vanish (LOST) instead of turning n.
+    if headless_off and (a == "n" or headless_family(k) or k in HEADLESS_EXTRA_LOST): continue
+    unexpected.append(f"LOST {k} (was {a})")
 for k, b in gained:
     if b == "n": continue  # explicitly unset newly-known symbol: no effect
     if k not in allowed_gained: unexpected.append(f"GAINED {k}={b}")

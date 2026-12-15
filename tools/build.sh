@@ -179,7 +179,12 @@ fi
   # criterion for the flash test is adb response, not a GUI. Children cascade
   # off via olddefconfig. List file feeds the fidelity allowlist below.
   if [ "$variant" = "rmx-headless" ]; then
-    HEADLESS_OFF="CONFIG_DRM_SPRD CONFIG_DRM_SPRD_GSP CONFIG_DRM_PANEL CONFIG_TOUCHSCREEN_ADAPTIVE CONFIG_TOUCHSCREEN_HIMAX_COMMON CONFIG_TOUCHSCREEN_HIMAX_CHIPSET CONFIG_TOUCHSCREEN_FTS CONFIG_TOUCHSCREEN_FTS_CHIPSET CONFIG_TOUCHSCREEN_JADARD_COMMON CONFIG_TOUCHSCREEN_JADARD_CHIPSET CONFIG_SND CONFIG_SPRD_CAM_PW_DOMAIN_R5P0"
+    # NOTE: CONFIG_SPRD_CAM_PW_DOMAIN_R5P0 deliberately NOT disabled: the
+    # always-built debug_log/sharkl3 driver references sprd_cam_pw_on/off
+    # unconditionally (link error, run 49452396519). The cam power-domain
+    # driver is a tiny leaf; the actual camera ISP stack is not in this
+    # kernel config at all (no CONFIG_*CAMERA* enabled).
+    HEADLESS_OFF="CONFIG_DRM_SPRD CONFIG_DRM_SPRD_GSP CONFIG_DRM_PANEL CONFIG_TOUCHSCREEN_ADAPTIVE CONFIG_TOUCHSCREEN_HIMAX_COMMON CONFIG_TOUCHSCREEN_HIMAX_CHIPSET CONFIG_TOUCHSCREEN_FTS CONFIG_TOUCHSCREEN_FTS_CHIPSET CONFIG_TOUCHSCREEN_JADARD_COMMON CONFIG_TOUCHSCREEN_JADARD_CHIPSET CONFIG_SND CONFIG_SPRD_AUDIO_SAUDIO CONFIG_SPRD_AUDIO_MEMORY_MANAGER"
     : > "$out/headless-off.txt"
     for sym in $HEADLESS_OFF; do
       "$kernel/scripts/config" --file "$out/.config" -d "${sym#CONFIG_}"
